@@ -14,6 +14,7 @@ def test_load_config_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         storage.load_config()
 
+
 def test_load_config_invalid_json(tmp_path):
     config_path = tmp_path / "config.json"
     config_path.write_text("invalid json", encoding="utf-8")
@@ -23,6 +24,7 @@ def test_load_config_invalid_json(tmp_path):
         storage.load_config()
     assert "Invalid JSON in configuration file" in str(excinfo.value)
     assert str(config_path) in str(excinfo.value)
+
 
 def test_load_config_validation_failure(tmp_path):
     config_path = tmp_path / "config.json"
@@ -35,13 +37,14 @@ def test_load_config_validation_failure(tmp_path):
     assert "Configuration validation failed" in str(excinfo.value)
     assert str(config_path) in str(excinfo.value)
 
+
 def test_load_config_success(tmp_path):
     config_path = tmp_path / "config.json"
     config_data = {
         "ai": {
-            "provider": "anthropic",
-            "model": "claude-3-sonnet",
-            "api_key_env": "ANTHROPIC_API_KEY"
+            "provider": "openai",
+            "model": "test-model",
+            "api_key_env": "OPENAI_API_KEY"
         },
         "sources": {
             "hackernews": {"enabled": True}
@@ -55,7 +58,7 @@ def test_load_config_success(tmp_path):
     storage = StorageManager(data_dir=str(tmp_path))
     config = storage.load_config()
     assert config.collection.time_window_hours == 24
-    assert config.ai.provider == "anthropic"
+    assert config.ai.provider == "openai"
 
 
 @pytest.mark.parametrize(
@@ -289,20 +292,3 @@ def test_save_daily_summary_replace_failure_preserves_destination(tmp_path, monk
 
     assert destination.read_text(encoding="utf-8") == "existing"
     assert list(destination.parent.glob(f".{destination.name}.*.tmp")) == []
-
-
-def test_save_subscribers_replace_failure_preserves_destination(tmp_path, monkeypatch):
-    storage = StorageManager(data_dir=str(tmp_path))
-
-    def fail_replace(source, target):
-        raise OSError("replace failed")
-
-    monkeypatch.setattr(file_utils.os, "replace", fail_replace)
-
-    subscribers_path = tmp_path / "subscribers.json"
-    subscribers_path.write_text('["old"]', encoding="utf-8")
-    with pytest.raises(OSError, match="replace failed"):
-        storage._save_subscribers(["new"])
-
-    assert subscribers_path.read_text(encoding="utf-8") == '["old"]'
-    assert list(tmp_path.glob(f".{subscribers_path.name}.*.tmp")) == []

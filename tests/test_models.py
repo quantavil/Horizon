@@ -60,7 +60,7 @@ def test_content_item_round_trips_body_and_typed_comments_through_json() -> None
                 author="bob",
                 score=5,
                 replies=2,
-                source_type=SourceType.TWITTER,
+                source_type=SourceType.REDDIT,
             ),
         ]
     )
@@ -78,7 +78,7 @@ def test_content_item_round_trips_body_and_typed_comments_through_json() -> None
     }
     assert restored == item
     assert isinstance(restored.comments[0], Comment)
-    assert restored.comments[1].source_type is SourceType.TWITTER
+    assert restored.comments[1].source_type is SourceType.REDDIT
 
 
 def test_content_item_without_comments_round_trips_and_legacy_payload_uses_empty_default() -> None:

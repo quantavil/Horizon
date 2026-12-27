@@ -9,7 +9,6 @@ from rich.console import Console
 from src.ai.localization import isolate, isolate_ltr, is_rtl
 from src.models import Config
 from src.processing import ProfileRegistry
-from src.services.pages import save_pages_post
 from src.services.publisher import DigestPublisher
 from src.storage.manager import StorageManager
 
@@ -22,45 +21,6 @@ PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 ])
 def test_is_rtl(language, expected) -> None:
     assert is_rtl(language) is expected
-
-
-def _post_body(tmp_path, monkeypatch, language: str) -> str:
-    monkeypatch.chdir(tmp_path)  # posts are written under docs/_posts
-    post = save_pages_post("# Title\n\n## عنوان\n\n- بند", "2026-12-24", language)
-    return post.read_text(encoding="utf-8").partition("\n---\n\n")[2]
-
-
-def test_pages_post_is_wrapped_in_a_right_to_left_markdown_block(tmp_path, monkeypatch) -> None:
-    body = _post_body(tmp_path, monkeypatch, "ar")
-
-    assert body.startswith('<div dir="rtl" lang="ar" markdown="1">\n\n{% raw %}\n## عنوان')
-    assert body.endswith("{% endraw %}\n\n</div>\n")
-
-
-@pytest.mark.parametrize("language", ["en", "zh", "ru", "fr"])
-def test_left_to_right_pages_post_is_unchanged(tmp_path, monkeypatch, language) -> None:
-    assert _post_body(tmp_path, monkeypatch, language) == "{% raw %}\n## عنوان\n\n- بند\n{% endraw %}\n"
-
-
-def test_publisher_tells_email_the_digest_language(tmp_path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    sent = []
-
-    class Email:
-        def send_daily_summary(self, summary, subject, subscribers, language="en"):
-            sent.append(language)
-
-    config = Config.model_validate({
-        "ai": {"provider": "openai", "model": "m", "api_key_env": "UNUSED", "languages": ["ar", "en"]},
-        "sources": {},
-    })
-    publisher = DigestPublisher(config, StorageManager(str(tmp_path / "data")),
-                                ProfileRegistry.load(PROFILES, "tech-news"), Console(), defaultdict(str))
-    publisher.email = Email()
-
-    asyncio.run(publisher.publish([], total_fetched=0, date="2026-12-24"))
-
-    assert sent == ["ar", "en"]
 
 
 def test_each_left_to_right_paragraph_is_isolated_on_its_own() -> None:

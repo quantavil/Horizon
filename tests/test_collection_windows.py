@@ -1,4 +1,3 @@
-import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,8 +6,6 @@ import pytest
 from pydantic import ValidationError
 
 from src import main as cli
-from src.mcp.errors import HorizonMcpError
-from src.mcp.service import HorizonPipelineService
 from src.models import CollectionConfig
 from src.orchestrator import HorizonOrchestrator
 from src.processing.collection_window import collection_hours
@@ -60,14 +57,6 @@ def test_cli_rejects_nonpositive_hours_at_the_boundary(configured, args, monkeyp
     assert exc.value.code == 2
     assert started == []
     assert "hours must be greater than 0" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("hours", [0, -1])
-def test_mcp_fetch_routes_nonpositive_hours_through_boundary(hours, tmp_path):
-    service = HorizonPipelineService(runs_root=tmp_path)
-    with pytest.raises(HorizonMcpError, match="hours must be greater than 0") as exc:
-        asyncio.run(service.fetch_items(hours=hours))
-    assert exc.value.code == "HZ_INVALID_INPUT"
 
 
 def test_orchestrator_uses_the_resolved_window_without_checking_again():

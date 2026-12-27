@@ -16,11 +16,13 @@ from .services.publisher import DigestPublisher
 from .scrapers.collector import FetchReport, SourceCollector, sub_source_label
 from .ai.client import AIClient, create_ai_client
 from .ai.analyzer import ContentAnalyzer
+from .ai.decision import DecisionScorer
 from .ai.enricher import ContentEnricher, EnrichmentBatchResult
 from .ai.tokens import reset_usage
 from .processing import ProfileRegistry, deduplication, filtering
 from .processing.filtering import BalancedDigestResult
 from .processing.selection import DigestSelector, FilteringPipelineResult
+from .processing import linked_pages
 from .processing.tools import ToolRegistry
 
 
@@ -69,6 +71,10 @@ class HorizonOrchestrator:
             self.ai_client, self.profiles, console=self.console,
             concurrency=self.config.ai.analysis_concurrency,
             throttle_sec=self.config.ai.throttle_sec,
+            scorer=(
+                DecisionScorer(self.config.decision_scoring)
+                if self.config.decision_scoring else None
+            ),
         )
 
     async def run(self, force_hours: Optional[int] = None) -> None:
@@ -83,8 +89,6 @@ class HorizonOrchestrator:
         self.console.print(
             f"[bold cyan]{self.icons['start']} Horizon - Starting aggregation...[/bold cyan]\n"
         )
-
-        self.publisher.check_subscriptions()
 
         try:
             since = self._determine_time_window(force_hours)
@@ -109,6 +113,7 @@ class HorizonOrchestrator:
             selected = await self.select_digest_items(analyzed_items)
             summary.add("Selection", f"{len(selected.items):,} selected")
             self._print_selection(selected.items)
+            pictures = await self.read_linked_pages(selected.items)
             enrichment = await self.enrich_items(selected.items)
             summary.batch("Enrichment", enrichment.succeeded_count, len(selected.items))
             if enrichment.status == "failure":
@@ -121,11 +126,11 @@ class HorizonOrchestrator:
                 selected.items,
                 total_fetched=report.total_fetched,
                 date=datetime.now(timezone.utc).date().isoformat(),
+                pictures=pictures,
             )
             summary.publication(published)
         except Exception as exc:
             summary.finish(error=exc)
-            await self.publisher.notify_failure(exc)
             raise
 
         summary.finish()
@@ -179,10 +184,10 @@ class HorizonOrchestrator:
         apply_balance: bool = True,
         log: bool = True,
     ) -> FilteringPipelineResult:
-        """Filter existing scores without fetching discussions or re-analyzing."""
+        """Filter existing scores without re-analyzing."""
         return await self.selector.select(
             items, threshold=threshold, topic_dedup=topic_dedup,
-            expand_discussions=False, apply_balance=apply_balance, log=log,
+            apply_balance=apply_balance, log=log,
         )
 
     async def select_digest_items(
@@ -193,7 +198,7 @@ class HorizonOrchestrator:
         topic_dedup: bool = True,
         log: bool = True,
     ) -> FilteringPipelineResult:
-        """Run the full selection stage shared by the CLI and MCP."""
+        """Run the full selection stage."""
         return await self.selector.select(
             items, threshold=threshold, topic_dedup=topic_dedup, log=log,
         )
@@ -250,6 +255,15 @@ class HorizonOrchestrator:
             )
         self.console.print("")
         return result
+
+    async def read_linked_pages(self, items: List[ContentItem]) -> dict[str, str]:
+        """Fill thin stories from their linked pages and collect their pictures."""
+        add_text = self.config.processing.read_linked_pages
+        pictures = self.config.digest.html
+        if not items or not (add_text or pictures):
+            return {}
+        self.console.print(f"{self.icons['enrich']} Reading linked pages...")
+        return await linked_pages.read_linked_pages(items, add_text=add_text, pictures=pictures)
 
     async def analyze_items(self, items: List[ContentItem]) -> List[ContentItem]:
         """Analyze content items with AI.

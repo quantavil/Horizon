@@ -1,5 +1,6 @@
 """AI client abstraction supporting multiple providers."""
 
+import asyncio
 import os
 import re
 from abc import ABC, abstractmethod
@@ -10,11 +11,6 @@ from openai import (
     APIStatusError as OpenAIStatusError,
     AsyncAzureOpenAI,
     AsyncOpenAI,
-)
-from anthropic import (
-    APIConnectionError as AnthropicConnectionError,
-    AsyncAnthropic,
-    BadRequestError as AnthropicBadRequestError,
 )
 from google import genai
 from google.genai import types
@@ -39,13 +35,11 @@ _SECRET_PREFIXES = (
     "hf_",
 )
 _DEFAULT_API_KEY_ENVS = {
-    AIProvider.ANTHROPIC: "ANTHROPIC_API_KEY",
     AIProvider.OPENAI: "OPENAI_API_KEY",
     AIProvider.AZURE: "AZURE_OPENAI_API_KEY",
     AIProvider.ALI: "DASHSCOPE_API_KEY",
     AIProvider.GEMINI: "GOOGLE_API_KEY",
     AIProvider.DOUBAO: "DOUBAO_API_KEY",
-    AIProvider.MINIMAX: "MINIMAX_API_KEY",
     AIProvider.DEEPSEEK: "DEEPSEEK_API_KEY",
     AIProvider.ATLASCLOUD: "ATLASCLOUD_API_KEY",
 }
@@ -110,7 +104,7 @@ def _is_temperature_unsupported(message: str) -> bool:
         or "only the default" in lowered
         or "may only be set to 1" in lowered
         or "only 1 is allowed" in lowered
-        # Anthropic: "temperature: Extra inputs are not permitted"
+        # Some gateways: "temperature: Extra inputs are not permitted"
         or "extra inputs are not permitted" in lowered
     )
 
@@ -167,89 +161,8 @@ class AIClient(ABC):
         pass
 
 
-class AnthropicClient(AIClient):
-    """Client for Anthropic-compatible models."""
-
-    def __init__(self, config: AIConfig):
-        """Initialize Anthropic client.
-
-        Args:
-            config: AI configuration
-        """
-        self.config = config
-
-        api_key = _resolve_api_key(config)
-
-        kwargs = {"api_key": api_key}
-        if config.base_url:
-            kwargs["base_url"] = config.base_url
-
-        self.client = AsyncAnthropic(**kwargs)
-        self.model = config.model
-        self.temperature = config.temperature
-        self.max_tokens = config.max_tokens
-        self._supports_temperature = True
-
-    async def complete(
-        self,
-        system: str,
-        user: str,
-        temperature: Optional[float] = None,
-        max_tokens: Optional[int] = None,
-    ) -> str:
-        """Generate completion using Claude.
-
-        Args:
-            system: System prompt
-            user: User prompt
-            temperature: Sampling temperature
-            max_tokens: Maximum tokens to generate
-
-        Returns:
-            str: Generated text
-        """
-        temperature = self.temperature if temperature is None else temperature
-        max_tokens = self.max_tokens if max_tokens is None else max_tokens
-
-        # SDK 1.x removed the temperature keyword; extra_body also works with
-        # older SDKs and Anthropic-compatible endpoints that still support it.
-        extra_body = {"temperature": temperature, **(self.config.extra_body or {})}
-        if not self._supports_temperature:
-            extra_body.pop("temperature", None)
-        request_kwargs = {
-            "model": self.model,
-            "max_tokens": max_tokens,
-            "system": system,
-            "messages": [{"role": "user", "content": user}],
-            "extra_body": extra_body,
-        }
-        try:
-            message = await self.client.messages.create(**request_kwargs)
-        except AnthropicBadRequestError as exc:
-            if "temperature" not in extra_body or not _is_temperature_unsupported(str(exc)):
-                raise
-            self._supports_temperature = False
-            extra_body.pop("temperature")
-            message = await self.client.messages.create(**request_kwargs)
-        usage = getattr(message, "usage", None)
-        if usage is not None:
-            record_usage(
-                self.config.provider.value,
-                input_tokens=getattr(usage, "input_tokens", 0),
-                output_tokens=getattr(usage, "output_tokens", 0),
-            )
-        # Thinking blocks (e.g. enabled via ai.extra_body) precede the answer text.
-        return "".join(block.text for block in message.content if block.type == "text")
-
-
 class _OpenAIChatClient(AIClient):
     """Shared chat protocol; each adapter supplies its own SDK connection."""
-
-    # Providers that don't support response_format
-    _NO_RESPONSE_FORMAT = {"minimax"}
-
-    # Providers that need temperature clamped to (0, 1]
-    _TEMP_CLAMP = {"minimax"}
 
     # Newer reasoning-series / GPT-5 family models reject legacy `max_tokens`
     # and require `max_completion_tokens` instead.
@@ -289,10 +202,6 @@ class _OpenAIChatClient(AIClient):
         """
         temperature = self.temperature if temperature is None else temperature
         max_tokens = self.max_tokens if max_tokens is None else max_tokens
-
-        # Clamp temperature for providers that require it
-        if self.provider in self._TEMP_CLAMP and temperature <= 0:
-            temperature = 0.01
 
         # Deployment aliases can hide both requirements; learn each at most once.
         retried_tokens = False
@@ -349,8 +258,7 @@ class _OpenAIChatClient(AIClient):
         request_kwargs[token_param] = max_tokens
         if include_temperature:
             request_kwargs["temperature"] = temperature
-        if self.provider not in self._NO_RESPONSE_FORMAT:
-            request_kwargs["response_format"] = {"type": "json_object"}
+        request_kwargs["response_format"] = {"type": "json_object"}
         if self.config.extra_body:
             request_kwargs["extra_body"] = _chat_extra_body(
                 self.config.extra_body, include_temperature, use_max_completion_tokens,
@@ -419,6 +327,9 @@ class AzureOpenAIClient(_OpenAIChatClient):
         super().__init__(config, client)
 
 
+GEMINI_TIMEOUT_SEC = 120.0
+
+
 class GeminiClient(AIClient):
     """Client for Google Gemini models."""
 
@@ -460,7 +371,7 @@ class GeminiClient(AIClient):
         temperature = self.temperature if temperature is None else temperature
         max_tokens = self.max_tokens if max_tokens is None else max_tokens
 
-        response = await self.client.aio.models.generate_content(
+        request = self.client.aio.models.generate_content(
             model=self.model,
             contents=user,
             config=types.GenerateContentConfig(
@@ -470,6 +381,13 @@ class GeminiClient(AIClient):
                 response_mime_type="application/json"
             )
         )
+        try:
+            response = await asyncio.wait_for(request, GEMINI_TIMEOUT_SEC)
+        except asyncio.TimeoutError as exc:
+            # A request error lets ai.models move on to the next model.
+            raise httpx.ReadTimeout(
+                f"Gemini did not answer within {GEMINI_TIMEOUT_SEC:.0f}s"
+            ) from exc
         usage = getattr(response, "usage_metadata", None)
         if usage is not None:
             total = getattr(usage, "total_token_count", 0) or 0
@@ -479,146 +397,19 @@ class GeminiClient(AIClient):
         return response.text
 
 
-class LiteLLMClient(AIClient):
-    """Client for any model LiteLLM can reach.
-
-    The model string picks the upstream: ``anthropic/claude-sonnet-4-5``,
-    ``bedrock/<model id>``, ``vertex_ai/gemini-2.5-flash``,
-    ``ollama/llama3.1`` and so on, each in that provider's native API. With
-    ``base_url`` set, requests go through a LiteLLM proxy instead and ``model``
-    is one of the proxy's model names.
-    """
-
-    _PROXY_PREFIX = "litellm_proxy/"
-
-    def __init__(self, config: AIConfig):
-        """Initialize LiteLLM client.
-
-        Args:
-            config: AI configuration
-        """
-        try:
-            import litellm
-        except ImportError as exc:
-            raise ValueError(
-                "The litellm provider needs the litellm package: "
-                "uv sync --extra litellm (or pip install 'litellm>=1.97.0,<1.106.0')"
-            ) from exc
-
-        self._litellm = litellm
-        self.config = config
-        # The key is optional: without one LiteLLM reads the upstream's own
-        # environment variables (ANTHROPIC_API_KEY, AWS_*, GOOGLE_APPLICATION_CREDENTIALS, ...).
-        self.api_key = os.getenv(config.api_key_env) if config.api_key_env else None
-        self.api_base = (config.base_url or "").strip().rstrip("/") or None
-        model = config.model
-        # Behind a proxy the model is the proxy's own name; an unprefixed name
-        # such as "gemini-2.5-flash" would otherwise be sent in that vendor's
-        # format instead of the proxy's OpenAI-compatible one.
-        if self.api_base and not model.startswith(self._PROXY_PREFIX):
-            model = self._PROXY_PREFIX + model
-        self.model = model
-        self.temperature = config.temperature
-        self.max_tokens = config.max_tokens
-        self._supports_temperature = True
-
-    async def complete(
-        self,
-        system: str,
-        user: str,
-        temperature: Optional[float] = None,
-        max_tokens: Optional[int] = None,
-    ) -> str:
-        """Generate completion through LiteLLM.
-
-        Args:
-            system: System prompt
-            user: User prompt
-            temperature: Sampling temperature
-            max_tokens: Maximum tokens to generate
-
-        Returns:
-            str: Generated text
-        """
-        temperature = self.temperature if temperature is None else temperature
-        max_tokens = self.max_tokens if max_tokens is None else max_tokens
-
-        try:
-            response = await self._do_request(system, user, temperature, max_tokens)
-        except self._litellm.BadRequestError as exc:
-            # drop_params covers models LiteLLM knows; a proxy alias can still
-            # hide a model that rejects temperature, so learn it once.
-            if not self._supports_temperature or not _is_temperature_unsupported(str(exc)):
-                raise
-            self._supports_temperature = False
-            response = await self._do_request(system, user, temperature, max_tokens)
-
-        usage = getattr(response, "usage", None)
-        if usage is not None:
-            record_usage(
-                self.config.provider.value,
-                input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
-                output_tokens=getattr(usage, "completion_tokens", 0) or 0,
-            )
-        return _chat_response_text(response)
-
-    async def _do_request(self, system: str, user: str, temperature: float, max_tokens: int):
-        request_kwargs: Dict[str, Any] = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            # LiteLLM maps this to each provider's token limit parameter
-            # (max_completion_tokens for reasoning models, max_output_tokens, ...).
-            "max_tokens": max_tokens,
-            # Translated per provider (e.g. a JSON tool call on Anthropic), and
-            # dropped with drop_params where a model has no JSON mode.
-            "response_format": {"type": "json_object"},
-            # Upstreams reject OpenAI params they don't support (temperature on
-            # reasoning models, response_format on some); drop them instead.
-            "drop_params": True,
-        }
-        if self._supports_temperature:
-            request_kwargs["temperature"] = temperature
-        if self.api_key:
-            request_kwargs["api_key"] = self.api_key
-        if self.api_base:
-            request_kwargs["api_base"] = self.api_base
-        if self.config.extra_body:
-            request_kwargs.update(
-                _chat_extra_body(self.config.extra_body, self._supports_temperature, False)
-            )
-        return await self._litellm.acompletion(**request_kwargs)
-
-
-def _uses_anthropic_compatible_api(config: AIConfig) -> bool:
-    """Return whether MiniMax is configured for its Anthropic-compatible API."""
-    base_url = (config.base_url or "").rstrip("/")
-    return config.provider == AIProvider.MINIMAX and base_url.endswith("/anthropic")
-
-
 def _create_single_client(config: AIConfig) -> AIClient:
     """Create a single AI client instance."""
     if config.provider == AIProvider.OPENAI_CHATGPT:
         from .chatgpt import ChatGPTClient
         return ChatGPTClient(config)
-    if (
-        config.provider == AIProvider.ANTHROPIC
-        or _uses_anthropic_compatible_api(config)
-    ):
-        return AnthropicClient(config)
     elif config.provider == AIProvider.AZURE:
         return AzureOpenAIClient(config)
     elif config.provider == AIProvider.GEMINI:
         return GeminiClient(config)
-    elif config.provider == AIProvider.LITELLM:
-        return LiteLLMClient(config)
     elif config.provider in {
         AIProvider.OPENAI,
         AIProvider.ALI,
         AIProvider.DOUBAO,
-        AIProvider.MINIMAX,
         AIProvider.DEEPSEEK,
         AIProvider.ATLASCLOUD,
         AIProvider.OLLAMA,
@@ -691,10 +482,10 @@ class ChainedAIClient(AIClient):
             return False
         if isinstance(
             exc,
-            (OpenAIConnectionError, AnthropicConnectionError, httpx.RequestError),
+            (OpenAIConnectionError, httpx.RequestError),
         ):
             return True
-        # OpenAI, Anthropic and LiteLLM errors have status_code; google-genai has code.
+        # OpenAI errors have status_code; google-genai has code.
         status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
         if isinstance(status, int) and 100 <= status <= 599:
             return status in {401, 402, 403, 429} or status >= 500
@@ -731,7 +522,7 @@ def _create_chained_client(config: AIConfig) -> ChainedAIClient:
             provider=provider,
             model=(
                 config.model
-                if provider == config.provider and provider in {AIProvider.MINIMAX, AIProvider.OPENAI_CHATGPT}
+                if provider == config.provider == AIProvider.OPENAI_CHATGPT
                 else defaults.get("model", config.model)
             ),
             api_key_env=defaults.get("api_key_env", config.api_key_env),

@@ -12,7 +12,6 @@ from ..ai.errors import AIProviderUnavailableError
 from ..ai.prompting.deduplication import TOPIC_DEDUP_SYSTEM, TOPIC_DEDUP_USER
 from ..ai.utils import parse_json_response
 from ..models import Config, ContentItem
-from ..scrapers.twitter import expand_twitter_discussions
 from . import deduplication, filtering
 from .filtering import BalancedDigestResult
 
@@ -24,7 +23,6 @@ class FilteringPipelineResult:
     threshold_count: int
     topic_dedup_count: int
     balanced_digest: BalancedDigestResult
-    eligible_count: int | None = None
 
     @property
     def items(self) -> list[ContentItem]:
@@ -35,14 +33,8 @@ class FilteringPipelineResult:
         return self.threshold_count - self.topic_dedup_count
 
     @property
-    def reanalysis_removed(self) -> int:
-        if self.eligible_count is None:
-            return 0
-        return self.topic_dedup_count - self.eligible_count
-
-    @property
     def balanced_digest_removed(self) -> int:
-        return self.topic_dedup_count - self.reanalysis_removed - len(self.items)
+        return self.topic_dedup_count - len(self.items)
 
 
 class DigestSelector:
@@ -65,7 +57,6 @@ class DigestSelector:
         *,
         threshold: float | None = None,
         topic_dedup: bool = True,
-        expand_discussions: bool = True,
         apply_balance: bool = True,
         log: bool = True,
     ) -> FilteringPipelineResult:
@@ -85,16 +76,6 @@ class DigestSelector:
                 f"→ {dedup_count} unique items\n"
             )
 
-        if expand_discussions:
-            changed = await expand_twitter_discussions(
-                candidates, self.config.sources.twitter,
-                icons=self.icons, log=self.console.print if log else None,
-            )
-            if changed:
-                await self._reanalyze(changed, log=log)
-                # Scores can change both eligibility and the order in which quotas fill.
-                candidates = self._eligible_items(candidates, threshold)
-
         balanced = (
             self.balance(candidates, presorted=True, log=log)
             if apply_balance else BalancedDigestResult(items=candidates)
@@ -102,7 +83,6 @@ class DigestSelector:
         return FilteringPipelineResult(
             threshold_count=threshold_count,
             topic_dedup_count=dedup_count,
-            eligible_count=len(candidates) if expand_discussions else None,
             balanced_digest=balanced,
         )
 
@@ -166,16 +146,6 @@ class DigestSelector:
         if not groups:
             return items
         return deduplication.merge_topic_groups(items, groups, log=self.console.print if log else None)
-
-    async def _reanalyze(self, changed: list[ContentItem], *, log: bool) -> None:
-        if log:
-            self.console.print(f"   Re-analyzing {len(changed)} Twitter items with reply context...\n")
-        previous = [item.processing.analysis for item in changed]
-        await self._get_analyzer().analyze_batch(changed)
-        for item, analysis in zip(changed, previous):
-            # A failed retry must not discard the first pass's valid score.
-            if item.processing.analysis.score is None:
-                item.processing.analysis = analysis
 
     def balance(
         self, items: list[ContentItem], *, presorted: bool = False, log: bool = True

@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import shlex
 import sys
 from pathlib import Path
 
@@ -14,9 +13,9 @@ from . import __version__
 from .cli.arguments import add_data_dir_arguments, add_log_level_argument
 from .cli.icons import get_icons
 from .cli.logging import configure_logging
-from .models import AIProvider, configured_models
 from .orchestrator import HorizonOrchestrator
 from .processing.collection_window import collection_hours
+from .models import AIProvider, configured_models
 from .storage.manager import ConfigError, StorageManager
 
 
@@ -78,25 +77,7 @@ def main():
             )
             console.print(f"Expected config: [cyan]{escape(str(storage.config_path))}[/cyan]\n")
 
-            example_path = data_dir / "config.example.json"
-            if not example_path.exists():
-                example_path = Path("data/config.example.json")
-            if example_path.exists():
-                target_parent = storage.config_path.parent
-                if target_parent != Path("."):
-                    console.print(
-                        f"Create the destination directory:\n"
-                        f"  [cyan]mkdir -p {escape(shlex.quote(str(target_parent)))}[/cyan]\n"
-                    )
-                console.print(
-                    f"Copy the example config and edit it:\n"
-                    f"  [cyan]cp {escape(shlex.quote(str(example_path)))} "
-                    f"{escape(shlex.quote(str(storage.config_path)))}[/cyan]\n"
-                )
-            if args.config is None and data_dir == Path("data"):
-                console.print(
-                    "Or run [bold cyan]uv run horizon-wizard[/bold cyan] to launch the interactive setup wizard.\n"
-                )
+            console.print("Create it from the example in README.md.\n")
             sys.exit(1)
         except (ConfigError, OSError, UnicodeError) as e:
             console.print(
@@ -105,16 +86,16 @@ def main():
             sys.exit(1)
 
         icons = get_icons(config.display.icon_style)
-        if any(m.provider == AIProvider.OPENAI_CHATGPT for m in configured_models(config.ai)):
-            from .ai.chatgpt_auth import MANAGE_USAGE_URL
-            console.print(f"Using ChatGPT plan. Manage usage: {MANAGE_USAGE_URL}")
-
         # Config value and CLI override meet here. The orchestrator receives the int.
         try:
             window = collection_hours(config.collection.time_window_hours, args.hours)
         except ValueError as exc:
             console.print(f"{icons['error']} {exc}", style="bold red", markup=False)
             sys.exit(2)
+
+        if any(m.provider == AIProvider.OPENAI_CHATGPT for m in configured_models(config.ai)):
+            from .ai.chatgpt_auth import MANAGE_USAGE_URL
+            console.print(f"Using ChatGPT plan. Manage usage: {MANAGE_USAGE_URL}")
 
         orchestrator = HorizonOrchestrator(config, storage, console=console)
         asyncio.run(orchestrator.run(force_hours=window))

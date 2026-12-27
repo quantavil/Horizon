@@ -9,7 +9,6 @@ IconStyle = Literal["emoji", "nerd", "ascii"]
 ICON_SETS: dict[IconStyle, dict[str, str]] = {
     "emoji": {
         "start": "🌅",
-        "email": "📧",
         "date": "📅",
         "fetch": "🔍",
         "fetched": "📥",
@@ -23,9 +22,6 @@ ICON_SETS: dict[IconStyle, dict[str, str]] = {
         "summary": "📝",
         "save": "💾",
         "document": "📄",
-        "webhook": "🔔",
-        "webhook_skip": "🔕",
-        "wechat": "💚",
         "tokens": "🧮",
         "success": "✅",
         "warning": "⚠️",
@@ -34,7 +30,6 @@ ICON_SETS: dict[IconStyle, dict[str, str]] = {
     },
     "nerd": {
         "start": "\uf04b",
-        "email": "\uf0e0",
         "date": "\uf073",
         "fetch": "\uf002",
         "fetched": "\uf019",
@@ -48,9 +43,6 @@ ICON_SETS: dict[IconStyle, dict[str, str]] = {
         "summary": "\uf044",
         "save": "\uf0c7",
         "document": "\uf15c",
-        "webhook": "\uf0f3",
-        "webhook_skip": "\uf1f6",
-        "wechat": "\uf1d7",
         "tokens": "\uf1ec",
         "success": "\uf058",
         "warning": "\uf071",
@@ -59,7 +51,6 @@ ICON_SETS: dict[IconStyle, dict[str, str]] = {
     },
     "ascii": {
         "start": ">",
-        "email": "@",
         "date": "#",
         "fetch": ">",
         "fetched": "v",
@@ -73,9 +64,6 @@ ICON_SETS: dict[IconStyle, dict[str, str]] = {
         "summary": "=",
         "save": ">",
         "document": "#",
-        "webhook": "@",
-        "webhook_skip": "-",
-        "wechat": "W",
         "tokens": "#",
         "success": "+",
         "warning": "!",

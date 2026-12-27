@@ -7,8 +7,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from anthropic import APIConnectionError as AnthropicConnectionError
-from anthropic import APIStatusError as AnthropicStatusError
 from google.genai.errors import ServerError as GeminiServerError
 from openai import APIConnectionError as OpenAIConnectionError
 from openai import APIStatusError as OpenAIStatusError
@@ -149,7 +147,6 @@ def _connection_errors():
     request = httpx.Request("POST", "https://example.com/v1/chat/completions")
     return [
         OpenAIConnectionError(request=request),
-        AnthropicConnectionError(request=request),
         httpx.ConnectError("connection refused", request=request),
     ]
 
@@ -167,11 +164,10 @@ def _status_error(error_type, status, message):
         _status_error(OpenAIStatusError, 402, "Insufficient Balance"),
         _status_error(OpenAIStatusError, 500, "Internal Server Error"),
         _status_error(OpenAIStatusError, 504, "Gateway Timeout"),
-        _status_error(AnthropicStatusError, 529, "Overloaded"),
         GeminiServerError(500, {"error": {"code": 500, "status": "INTERNAL"}}),
     ],
-    ids=["openai-connect", "anthropic-connect", "httpx-connect",
-         "openai-402", "openai-500", "openai-504", "anthropic-529", "gemini-500"],
+    ids=["openai-connect", "httpx-connect",
+         "openai-402", "openai-500", "openai-504", "gemini-500"],
 )
 def test_fallback_on_transport_billing_and_server_errors(error):
     configs = [_make_config(AIProvider.DEEPSEEK), _make_config(AIProvider.OPENAI)]

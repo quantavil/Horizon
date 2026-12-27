@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 from .client import AIClient
 from .classifier import ContentClassifier
+from .decision import DecisionScorer
 from .prompting.analysis import analysis_system_prompt, analysis_user_prompt
 from .utils import gather_ai_tasks, parse_json_response
 from .errors import AIProviderUnavailableError
@@ -31,8 +32,10 @@ class ContentAnalyzer:
         *,
         concurrency: int = 1,
         throttle_sec: float = 0.0,
+        scorer: Optional[DecisionScorer] = None,
     ):
         self.client = ai_client
+        self.scorer = scorer
         self.profiles = profiles
         self.classifier = ContentClassifier(ai_client, profiles)
         self.console = console or Console(stderr=True)
@@ -145,6 +148,16 @@ class ContentAnalyzer:
 
         # Generate user prompt
         user_prompt = analysis_user_prompt(item, content_section, discussion_section)
+
+        if self.scorer:
+            score, model = await self.scorer.score(profile, user_prompt)
+            # A decision model writes no text, so later stages get an excerpt.
+            item.processing.analysis = ContentAnalysis(
+                score=score,
+                reason=f"Scored by decision model {model}",
+                summary=" ".join((item.content or "").split())[:300] or item.title,
+            )
+            return
 
         # Get AI completion
         response = await self.client.complete(

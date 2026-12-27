@@ -1,4 +1,3 @@
-import shlex
 import tomllib
 from pathlib import Path
 from unittest.mock import Mock
@@ -7,7 +6,6 @@ import pytest
 from rich.console import Console
 
 from src import main as main_module
-from src.services import webhook_cli
 from src.storage.manager import ConfigError
 
 
@@ -26,9 +24,9 @@ def test_version_matches_project_without_config_or_banner(monkeypatch, capsys, t
     assert output.err == ""
 
 
-@pytest.fixture(params=[main_module, webhook_cli], ids=["main", "webhook"])
-def cli(request, monkeypatch):
-    module = request.param
+@pytest.fixture
+def cli(monkeypatch):
+    module = main_module
     monkeypatch.setattr(module, "StorageManager", Mock())
     monkeypatch.setattr(module, "configure_logging", Mock())
     monkeypatch.setattr(module, "load_dotenv", lambda: None)
@@ -79,14 +77,9 @@ def test_fatal_error_preserves_literal_markup(monkeypatch, capsys):
     assert "Fatal error: bad [name]" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("has_example", [False, True])
-def test_missing_custom_config_shows_literal_path_without_wizard(monkeypatch, tmp_path, capsys, has_example):
+def test_missing_custom_config_shows_literal_path_and_points_to_readme(monkeypatch, tmp_path, capsys):
     config_path = tmp_path / "[name]" / "horizon.json"
     monkeypatch.chdir(tmp_path)
-    example = Path("data/config.example.json")
-    if has_example:
-        example.parent.mkdir()
-        example.touch()
     monkeypatch.setattr(main_module, "console", Console(width=500, force_terminal=False))
     monkeypatch.setattr(main_module, "configure_logging", Mock())
     monkeypatch.setattr(main_module, "load_dotenv", lambda: None)
@@ -98,9 +91,4 @@ def test_missing_custom_config_shows_literal_path_without_wizard(monkeypatch, tm
     assert exc.value.code == 1
     rendered = capsys.readouterr().out
     assert f"Expected config: {config_path}" in rendered
-    assert "horizon-wizard" not in rendered
-    if has_example:
-        assert f"mkdir -p {shlex.quote(str(config_path.parent))}" in rendered
-        assert f"cp {shlex.quote(str(example))} {shlex.quote(str(config_path))}" in rendered
-    else:
-        assert "config.example.json" not in rendered
+    assert "README.md" in rendered

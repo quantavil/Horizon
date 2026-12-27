@@ -15,13 +15,7 @@ class SourceType(str, Enum):
     RSS = "rss"
     REDDIT = "reddit"
     TELEGRAM = "telegram"
-    TWITTER = "twitter"
     BLUESKY = "bluesky"
-    OPENBB = "openbb"
-    # Retired: OSS Insight shut down on 2026-12-04. Kept so previously stored
-    # items with source_type="ossinsight" still deserialize.
-    OSSINSIGHT = "ossinsight"
-    GDELT = "gdelt"
     GOOGLE_NEWS = "google_news"
 
 
@@ -39,16 +33,9 @@ SOURCE_REGISTRY = {
     SourceType.RSS.value: SourceDefinition("rss", config_is_list=True),
     SourceType.REDDIT.value: SourceDefinition("reddit", item_fields=("subreddits", "users")),
     SourceType.TELEGRAM.value: SourceDefinition("telegram", item_fields=("channels",)),
-    SourceType.TWITTER.value: SourceDefinition("twitter", item_fields=("users", "keywords")),
     SourceType.BLUESKY.value: SourceDefinition("bluesky", item_fields=("users", "keywords")),
-    SourceType.OPENBB.value: SourceDefinition("openbb", item_fields=("watchlists",)),
-    SourceType.GDELT.value: SourceDefinition("gdelt"),
     SourceType.GOOGLE_NEWS.value: SourceDefinition("google_news"),
 }
-
-# Source types that no longer have a working scraper and are excluded from
-# SOURCE_REGISTRY. Their config sections are still accepted but ignored.
-RETIRED_SOURCE_TYPES = frozenset({SourceType.OSSINSIGHT.value})
 
 ProfileRoute = Optional[Union[str, List[str]]]
 
@@ -148,27 +135,19 @@ class ContentItem(BaseModel):
 class AIProvider(str, Enum):
     """Supported AI providers."""
 
-    ANTHROPIC = "anthropic"
     OPENAI = "openai"
     OPENAI_CHATGPT = "openai-chatgpt"
     AZURE = "azure"
     ALI = "ali"
     GEMINI = "gemini"
     DOUBAO = "doubao"
-    MINIMAX = "minimax"
     DEEPSEEK = "deepseek"
     ATLASCLOUD = "atlascloud"
     OLLAMA = "ollama"
-    LITELLM = "litellm"
 
 
 # Provider-specific defaults used by setup and provider-chain expansion.
 AI_PROVIDER_DEFAULTS = {
-    AIProvider.ANTHROPIC: {
-        "model": "claude-sonnet-5-5",
-        "api_key_env": "ANTHROPIC_API_KEY",
-        "base_url": None,
-    },
     AIProvider.OPENAI: {
         "model": "gpt-5.6-sol",
         "api_key_env": "OPENAI_API_KEY",
@@ -201,11 +180,6 @@ AI_PROVIDER_DEFAULTS = {
         "api_key_env": "DOUBAO_API_KEY",
         "base_url": "https://ark.cn-beijing.volces.com/api/v3",
     },
-    AIProvider.MINIMAX: {
-        "model": "MiniMax-M3.1-Flash",
-        "api_key_env": "MINIMAX_API_KEY",
-        "base_url": "https://api.minimax.io/v1",
-    },
     AIProvider.DEEPSEEK: {
         "model": "deepseek-chat",
         "api_key_env": "DEEPSEEK_API_KEY",
@@ -220,14 +194,6 @@ AI_PROVIDER_DEFAULTS = {
         "model": "llama3.1",
         "api_key_env": "",
         "base_url": "http://localhost:11434/v1",
-    },
-    # The model string picks the upstream (anthropic/..., bedrock/..., vertex_ai/...).
-    # Without a base_url LiteLLM calls the provider directly with its own env
-    # vars; with one, requests go through a LiteLLM proxy.
-    AIProvider.LITELLM: {
-        "model": "openai/gpt-4.1-mini",
-        "api_key_env": "LITELLM_API_KEY",
-        "base_url": None,
     },
 }
 
@@ -509,111 +475,6 @@ class BlueskyConfig(BaseModel):
     profile: ProfileRoute = None
 
 
-class TwitterConfig(BaseModel):
-    """Twitter source configuration.
-
-    Two modes are supported:
-    - "apify": Use Apify scweet actor (requires APIFY_TOKEN, more reliable)
-    - "playwright": Use Playwright + browser cookies (free, no token needed)
-
-    `keywords` uses Apify search mode. Playwright logs a warning and skips them.
-    """
-
-    enabled: bool = True
-    mode: Literal["apify", "playwright"] = "apify"
-    users: List[str] = Field(default_factory=list)
-    keywords: List[str] = Field(default_factory=list)
-    fetch_limit: int = 10
-    category: Optional[str] = None
-    profile: ProfileRoute = None
-    fetch_reply_text: bool = False
-    max_replies_per_tweet: int = 3
-    max_tweets_to_expand: int = 10
-    reply_min_likes: int = 0
-    # Apify settings (used when mode == "apify")
-    apify_token_env: str = "APIFY_TOKEN"
-    actor_id: str = "altimis~scweet"
-    # Playwright settings (used when mode == "playwright")
-    cookie_dir: str = "data"
-    cookie_file_pattern: str = "x_cookies_*.json"
-
-
-class OpenBBWatchlist(BaseModel):
-    """A named watchlist of tickers fetched from one OpenBB provider.
-
-    Each watchlist produces one news.company() call per run, so group
-    symbols by provider rather than creating one watchlist per symbol.
-    """
-
-    name: str
-    symbols: List[str] = Field(default_factory=list)
-    enabled: bool = True
-    provider: str = "yfinance"
-    fetch_limit: int = 20
-    category: Optional[str] = None
-    profile: ProfileRoute = None
-
-
-class OpenBBConfig(BaseModel):
-    """OpenBB Platform source configuration.
-
-    Uses the installed `openbb` SDK to fetch news and filings for a set of
-    tickers. The SDK is an optional dependency; if it is not installed the
-    scraper reports a source failure while other sources can still run.
-
-    Provider credentials (FMP, Benzinga, Polygon, Intrinio, Tiingo, etc.)
-    are resolved by openbb from environment variables / its own user
-    settings file, so Horizon does not need to pass them explicitly.
-    """
-
-    enabled: bool = True
-    watchlists: List[OpenBBWatchlist] = Field(default_factory=list)
-    fetch_filings: bool = False
-    filings_provider: str = "sec"
-
-
-class OSSInsightConfig(BaseModel):
-    """Deprecated OSS Insight source configuration.
-
-    OSS Insight shut down on 2026-12-04 and api.ossinsight.io now returns
-    410 Gone. This model is kept only so existing configs containing a
-    `sources.ossinsight` section still load; the section is ignored and a
-    warning is printed when `enabled` is true.
-    """
-
-    enabled: bool = False
-    period: str = "past_24_hours"  # past_24_hours, past_28_days
-    languages: List[str] = Field(
-        default_factory=lambda: ["All", "Python", "TypeScript"]
-    )
-    keywords: List[str] = Field(default_factory=list)
-    min_stars: int = 5
-    max_items: int = 30
-    category: Optional[str] = None
-    profile: ProfileRoute = None
-
-
-class GDELTConfig(BaseModel):
-    """GDELT 2.0 DOC API source configuration.
-
-    Queries the key-less GDELT DOC API
-    (https://api.gdeltproject.org/api/v2/doc/doc) for recent news articles
-    matching a search query and emits them as ContentItems. No API key is
-    required. The DOC API caps results at 250 records per request, so keep
-    `max_records` modest.
-    """
-
-    enabled: bool = False
-    query: str = "artificial intelligence"
-    mode: str = "ArtList"
-    max_records: int = 75  # GDELT DOC API caps at 250; keep modest
-    timespan: Optional[str] = None  # e.g. "24h"; overrides since-derived window
-    language: Optional[str] = None  # sourcelang filter, e.g. "english"; None = no filter
-    country: Optional[str] = None  # sourcecountry filter; None = no filter
-    category: Optional[str] = None  # Horizon category label for downstream grouping
-    profile: ProfileRoute = None
-
-
 class GoogleNewsConfig(BaseModel):
     """Google News RSS search source configuration.
 
@@ -640,11 +501,7 @@ class SourcesConfig(BaseModel):
     rss: List[RSSSourceConfig] = Field(default_factory=list)
     reddit: RedditConfig = Field(default_factory=RedditConfig)
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
-    twitter: Optional[TwitterConfig] = None
     bluesky: BlueskyConfig = Field(default_factory=BlueskyConfig)
-    openbb: Optional[OpenBBConfig] = None
-    ossinsight: OSSInsightConfig = Field(default_factory=OSSInsightConfig)
-    gdelt: Optional[GDELTConfig] = None
     google_news: Optional[GoogleNewsConfig] = None
 
     def enabled_target_counts(self) -> dict[str, int]:
@@ -656,11 +513,7 @@ class SourcesConfig(BaseModel):
                 count = sum(item.enabled for item in source)
             elif source is None or not source.enabled:
                 continue
-            elif isinstance(source, TwitterConfig):
-                count = sum(bool(value.strip()) for value in (*source.users, *source.keywords))
-            elif isinstance(source, OpenBBConfig):
-                count = sum(w.enabled and bool(w.symbols) for w in source.watchlists)
-            elif isinstance(source, (GDELTConfig, GoogleNewsConfig)):
+            elif isinstance(source, GoogleNewsConfig):
                 count = int(bool(source.query.strip()))
             elif definition.item_fields:
                 count = sum(
@@ -671,57 +524,6 @@ class SourcesConfig(BaseModel):
             if count:
                 counts[name] = count
         return counts
-
-
-class WebhookConfig(BaseModel):
-    """Webhook notification configuration."""
-
-    url_env: Optional[str] = (
-        None  # Environment variable name containing the webhook URL
-    )
-    request_body: Optional[Union[str, dict, list]] = (
-        None  # POST body: real JSON object or string with #{key} placeholders; if empty, will use GET
-    )
-    headers: Optional[str] = None  # Custom headers, "Key: Value" per line
-    delivery: Literal["summary", "summary_and_items"] = "summary"
-    overview_position: Literal["first", "last"] = "first"
-    platform: Literal["generic", "feishu", "lark", "dingtalk", "slack", "discord", "wecom"] = "generic"
-    layout: Literal["markdown", "collapsible"] = "markdown"
-    fallback_layout: Literal["markdown", "collapsible"] = (
-        "markdown"  # Layout to use when the requested layout is unsupported
-    )
-    languages: Optional[List[str]] = (
-        None  # Optional language filter for webhook delivery; defaults to all AI languages
-    )
-    published_url: Optional[str] = (
-        None  # Optional published digest URL template; #{date}, #{language} placeholders
-    )
-    enabled: bool = False
-
-
-class WeChatConfig(BaseModel):
-    """Optional iLink delivery; credentials live in the data directory's session file."""
-
-    enabled: bool = False
-    languages: Optional[List[str]] = None
-    chunk_size: int = Field(default=4000, gt=0, le=4000)
-
-
-class EmailConfig(BaseModel):
-    """Email configuration for updates/subscriptions."""
-
-    imap_server: str
-    imap_port: int = 993
-    imap_enabled: bool = True
-    smtp_server: str
-    smtp_port: int = 465
-    smtp_username: Optional[str] = None
-    email_address: str
-    password_env: str = "EMAIL_PASSWORD"
-    sender_name: str = "Horizon Daily"
-    subscribe_keyword: str = "SUBSCRIBE"
-    unsubscribe_keyword: str = "UNSUBSCRIBE"
-    enabled: bool = False
 
 
 class CategoryGroupConfig(BaseModel):
@@ -748,6 +550,8 @@ class ProcessingConfig(BaseModel):
 
     profiles_dir: str = "profiles"
     default_profile: str = "tech-news"
+    # Read each selected story's linked page when the source gave little text.
+    read_linked_pages: bool = False
     profile_settings: Dict[str, ProfileSettingsConfig] = Field(default_factory=dict)
 
 
@@ -784,6 +588,8 @@ class DigestConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     max_items: Optional[int] = Field(default=None, gt=0)
+    # Also save the digest as an HTML page with a picture for each story.
+    html: bool = False
     category_groups: Dict[str, CategoryGroupConfig] = Field(default_factory=dict)
     group_by: Literal["category", "profile"] = "category"
     default_group: str = "other"
@@ -800,12 +606,33 @@ class DigestConfig(BaseModel):
         return value
 
 
+class DecisionModelConfig(BaseModel):
+    """One decision model and the API that serves it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    api: Literal["google", "openrouter"]
+    model: str = Field(min_length=1)
+    api_key_env: str
+    # Added to this model's scores, so models that score high or low agree.
+    offset: float = Field(default=0.0, ge=-10, le=10, allow_inf_nan=False)
+
+
+class DecisionScoringConfig(BaseModel):
+    """Ordered decision models that score items in place of the chat model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    models: List[DecisionModelConfig] = Field(min_length=1)
+
+
 class Config(BaseModel):
     """Main configuration model."""
 
     model_config = ConfigDict(extra="forbid")
 
     ai: AIConfig | AIModelList
+    decision_scoring: Optional[DecisionScoringConfig] = None
 
     sources: SourcesConfig
     collection: CollectionConfig = Field(default_factory=CollectionConfig)
@@ -813,9 +640,6 @@ class Config(BaseModel):
     processing: ProcessingConfig = Field(default_factory=ProcessingConfig)
     display: DisplayConfig = Field(default_factory=DisplayConfig)
     extractors: Dict[str, ExtractorConfig] = Field(default_factory=dict)
-    email: Optional[EmailConfig] = None
-    webhook: Optional[WebhookConfig] = None
-    wechat: Optional[WeChatConfig] = None
 
     @field_validator("ai", mode="before")
     @classmethod

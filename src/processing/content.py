@@ -17,11 +17,6 @@ def _format_comment(comment: Comment) -> str:
     if comment.source_type == SourceType.REDDIT:
         score = comment.score if comment.score is not None else 0
         return f"[{comment.author or 'anon'} ({score} pts)]: {comment.text}"
-    if comment.source_type == SourceType.TWITTER:
-        handle = (comment.author or "unknown").lstrip("@") or "unknown"
-        likes = comment.score if comment.score is not None else 0
-        replies = comment.replies if comment.replies is not None else 0
-        return f"[@{handle} | ❤️ {likes} | 💬 {replies}] {comment.text}"
     return f"[{comment.author or 'anon'}]: {comment.text}"
 
 
@@ -49,8 +44,7 @@ def render_comments(
     sections: list[str] = []
     active_source = primary_source_type
     for source, group in groups:
-        separator = "\n" if source == SourceType.TWITTER else "\n\n"
-        section = separator.join(_format_comment(comment) for comment in group)
+        section = "\n\n".join(_format_comment(comment) for comment in group)
         if source is not None:
             if active_source is None:
                 active_source = source

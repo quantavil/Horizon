@@ -9,7 +9,6 @@ from src.models import SourcesConfig
     [
         ({"telegram": {"channels": [{"channel": "news", "fetch_limit": 0}]}}, "fetch_limit"),
         ({"hackernews": {"fetch_top_stories": -1}}, "fetch_top_stories"),
-        ({"twitter": {"mode": "playwrit"}}, "mode"),
     ],
 )
 def test_reject_invalid_source_settings(sources, field):

@@ -4,6 +4,7 @@ import asyncio
 import calendar
 import io
 import logging
+import os
 import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 REDDIT_BASE = "https://www.reddit.com"
 OLD_REDDIT_BASE = "https://old.reddit.com"
+FIRECRAWL_URL = "https://api.firecrawl.dev/v2/scrape"
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -55,6 +57,16 @@ class RedditScraper(BaseScraper):
         super().__init__(config.model_dump(), http_client)
         self.reddit_config = config
         self._comment_semaphore = asyncio.Semaphore(MAX_COMMENT_CONCURRENCY)
+        self._html_comment_semaphore = asyncio.Semaphore(MAX_COMMENT_CONCURRENCY)
+        # Post text by post ID, read from comment pages: listings omit it.
+        self._post_bodies: dict[str, str] = {}
+        # Likewise the picture inside a post's text or gallery.
+        self._post_images: dict[str, str] = {}
+        # Optional login: the value of your own `reddit_session` browser cookie.
+        # Scoped to reddit.com, so the shared client never sends it elsewhere.
+        self._session = os.getenv("REDDIT_SESSION", "").strip()
+        if self._session:
+            http_client.cookies.set("reddit_session", self._session, domain=".reddit.com")
 
     async def fetch(self, since: datetime) -> FetchResult:
         result = FetchResult()
@@ -74,6 +86,9 @@ class RedditScraper(BaseScraper):
     async def _fetch_subreddit(
         self, cfg: RedditSubredditConfig, since: datetime
     ) -> List[ContentItem]:
+        if not self._session and os.getenv("FIRECRAWL_API_KEY"):
+            return await self._fetch_subreddit_firecrawl(cfg, since)
+
         html_items = await self._fetch_subreddit_html(cfg, since)
         if html_items is not None:
             return html_items
@@ -103,6 +118,51 @@ class RedditScraper(BaseScraper):
             for child in data.get("data", {}).get("children", [])
             if child.get("kind") == "t3"
         ]
+        return await self._process_posts(
+            posts,
+            since,
+            "subreddit",
+            cfg.subreddit,
+            cfg.min_score,
+            cfg.category,
+            cfg.profile,
+        )
+
+    async def _scrapecreators(self, capability: str, options: dict) -> dict:
+        """Call ScrapeCreators through Firecrawl (paid: 1 credit per call)."""
+        response = await self.client.post(
+            FIRECRAWL_URL,
+            json={
+                "alexandria": {
+                    "provider": "scrapecreators",
+                    "capability": capability,
+                    "options": options,
+                }
+            },
+            headers={"Authorization": f"Bearer {os.environ['FIRECRAWL_API_KEY']}"},
+            timeout=90,
+        )
+        response.raise_for_status()
+        result = response.json()["data"]["alexandria"][0]
+        if result.get("error"):
+            raise RuntimeError(f"ScrapeCreators {capability}: {result['error']}")
+        return result["data"]
+
+    async def _fetch_subreddit_firecrawl(
+        self, cfg: RedditSubredditConfig, since: datetime
+    ) -> List[ContentItem]:
+        """One page of posts (about 25), so larger fetch_limit values have no effect."""
+        options: dict[str, Any] = {"subreddit": cfg.subreddit, "sort": cfg.sort}
+        if cfg.sort == "top":
+            options["timeframe"] = cfg.time_filter
+        data = await self._scrapecreators("reddit/subreddit-posts", options)
+
+        posts = data.get("posts", [])[: cfg.fetch_limit]
+        for post in posts:
+            permalink = post.get("permalink", "")
+            post.setdefault(
+                "is_self", bool(permalink) and permalink in post.get("url", "")
+            )
         return await self._process_posts(
             posts,
             since,
@@ -229,6 +289,11 @@ class RedditScraper(BaseScraper):
                 "Reddit old HTML request failed for r/%s: %s", cfg.subreddit, e
             )
             return None
+
+        if self._session and response.url.path.startswith("/login"):
+            raise RuntimeError(
+                "Reddit asked for a login: REDDIT_SESSION is wrong or expired"
+            )
 
         posts = self._parse_old_reddit_posts(
             response.text, cfg.fetch_limit, cfg.subreddit
@@ -432,10 +497,16 @@ class RedditScraper(BaseScraper):
         for post, comments in zip(valid_posts, all_comments):
             if isinstance(comments, Exception):
                 comments = []
+            body = self._post_bodies.pop(post["id"], "")
+            if not post.get("selftext"):
+                post["selftext"] = body
             item = self._parse_post(
                 post, cast(List[dict], comments), subtype, category, profile
             )
+            image = self._post_images.pop(post["id"], None)
             if item:
+                if image:
+                    item.metadata["image_url"] = image
                 items.append(item)
         return items
 
@@ -463,7 +534,24 @@ class RedditScraper(BaseScraper):
 
     async def _fetch_comments(self, subreddit: str, post_id: str) -> List[dict]:
         fetch_limit = self.reddit_config.fetch_comments
-        html_comments = await self._fetch_comments_html(subreddit, post_id, fetch_limit)
+        if not self._session and os.getenv("FIRECRAWL_API_KEY"):
+            url = f"{REDDIT_BASE}/r/{subreddit}/comments/{post_id}/"
+            async with self._comment_semaphore:
+                data = await self._scrapecreators(
+                    "reddit/post-comments", {"url": url, "trim": True}
+                )
+            comments = [
+                c
+                for c in data.get("comments", [])
+                if c.get("body") and c.get("distinguished") != "moderator"
+            ]
+            comments.sort(key=lambda c: c.get("score", 0), reverse=True)
+            return comments[:fetch_limit]
+
+        async with self._html_comment_semaphore:
+            html_comments = await self._fetch_comments_html(
+                subreddit, post_id, fetch_limit
+            )
         if html_comments:
             return html_comments
 
@@ -508,6 +596,16 @@ class RedditScraper(BaseScraper):
             return []
 
         soup = BeautifulSoup(response.text, "html.parser")
+        post_el = soup.select_one("#siteTable div.thing.link")
+        if post_el:
+            body_el = post_el.select_one("div.usertext-body div.md")
+            if body_el:
+                self._post_bodies[post_id] = body_el.get_text("\n", strip=True)
+            for link in post_el.select("a[href]"):
+                href = str(link["href"])
+                if urlsplit(href).hostname in ("i.redd.it", "preview.redd.it"):
+                    self._post_images[post_id] = href
+                    break
         comments = []
         for comment_el in soup.select("div.comment[data-fullname]"):
             classes = comment_el.get("class") or []

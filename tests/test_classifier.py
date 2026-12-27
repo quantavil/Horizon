@@ -209,42 +209,6 @@ def test_classification_excerpt_joins_canonical_hackernews_body_and_comments():
     assert excerpt.count("--- Top Comments ---") == 1
 
 
-def test_classification_excerpt_joins_canonical_twitter_body_and_comments():
-    item = ContentItem(
-        id="twitter:tweet:1",
-        source_type=SourceType.TWITTER,
-        title="A tweet",
-        url="https://twitter.com/example/status/1",
-        content="Tweet body",
-        comments=[
-            Comment(
-                text="First reply",
-                author="alice",
-                score=20,
-                replies=1,
-                source_type=SourceType.TWITTER,
-            ),
-            Comment(
-                text="Second reply",
-                author="bob",
-                score=5,
-                replies=0,
-                source_type=SourceType.TWITTER,
-            ),
-        ],
-        published_at=datetime.now(timezone.utc),
-    )
-
-    excerpt = _excerpt_from_prompt(classification_user_prompt(item, PROFILES))
-
-    assert excerpt == (
-        "Tweet body\n\n--- Top Comments ---\n\n"
-        "[@alice | ❤️ 20 | 💬 1] First reply\n"
-        "[@bob | ❤️ 5 | 💬 0] Second reply"
-    )
-    assert excerpt.count("--- Top Comments ---") == 1
-
-
 def test_classification_excerpt_is_still_stripped_and_truncated_at_2000():
     body = "A" * 1900
     comment_text = "B" * 100

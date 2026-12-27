@@ -45,6 +45,7 @@ data/mcp.secrets.json
 data/mcp-secrets.json
 data/mcp-runs/
 data/x_cookies_*.json
+data/reddit_cookies*.json
 data/wechat_session.json
 
 docs/_posts/*.md
@@ -64,3 +65,6 @@ logs/*.log
 todo.txt
 .ruff_cache
 .pytest_cache
+
+# Personal processing profiles
+data/profiles/

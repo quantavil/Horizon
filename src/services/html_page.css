@@ -1,0 +1,118 @@
+/* The whole day on one page: contents first, then every story in full.
+
+   A wide window has three columns: picture and facts, the story, its notes.
+   A tablet puts the notes under the story. A phone has one column, and the notes
+   fold away. */
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#fcfcfd, #17171a);
+  --ink: light-dark(#1a1a1f, #e6e5e3);
+  --soft: light-dark(#5e5d68, #a3a2ab);
+  --line: light-dark(#d5d4dc, #3a3942);
+  --link: light-dark(#7a2352, #e79cc0);
+  /* Large monitors sit further away. */
+  font-size: clamp(100%, .8rem + .3vw, 137%);
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 86rem; margin: 0 auto; padding: 1.5rem 1.25rem 5rem;
+  background: var(--page); color: var(--ink);
+  font: 400 1.125rem/1.55 "STIX Two Text", "STIX Two Math", serif;
+  font-variant-numeric: oldstyle-nums;
+}
+h1, h2, h3, p, ul, ol { margin: 0; }
+h2, h3, p, li { overflow-wrap: anywhere; }
+a { color: var(--link); text-underline-offset: .2em; text-decoration-thickness: 1px; }
+::selection { background: var(--link); color: var(--page); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+sup, sub { font-size: .7em; line-height: 0; }
+code { font: .86em ui-monospace, "Adwaita Mono", monospace; }
+
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .5rem 2rem; padding-bottom: 1.4rem; }
+h1 { font-size: 3rem; line-height: .9; font-weight: 400; letter-spacing: -.03em; }
+header p { color: var(--soft); line-height: 1.35; }
+
+/* Each picture is stored once, in the style sheet, and shown at two sizes.
+   The light ground keeps dark logos on transparent files visible in dark mode. */
+.picture { display: block; max-width: 100%; overflow: hidden; border-radius: 2px; background: #f6f6f4; print-color-adjust: exact; }
+
+/* Contents */
+.toc { padding-block: .9rem .8rem; border-block: 1px solid var(--ink); font-size: 1rem; }
+.toc ol { padding: 0; list-style: none; }
+.toc li { break-inside: avoid; }
+.toc a { display: grid; grid-template-columns: minmax(0, 1fr) 5.2rem; gap: 1rem; align-items: center; padding-block: .45rem; font-size: 1.1rem; line-height: 1.25; color: inherit; text-decoration: none; }
+.toc span { text-wrap: balance; }
+.toc a:hover span { color: var(--link); }
+.toc .picture { width: 5.2rem; height: 2.9rem; object-fit: cover; }
+.toc b { display: none; font-weight: 400; font-variant-numeric: lining-nums tabular-nums; color: var(--soft); }
+.group { padding-block: .3rem .1rem; font-weight: 700; break-after: avoid; }
+ol + .group { padding-top: .9rem; }
+
+/* Stories */
+article { display: flex; flex-direction: column; padding-top: 3.2rem; scroll-margin-top: -1rem; }
+h2 { margin-block: .9rem .7rem; font-size: 1.6rem; line-height: 1.14; font-weight: 500; letter-spacing: -.014em; text-wrap: balance; }
+h2 a { color: inherit; text-decoration: none; }
+h2 a:hover { text-decoration: underline; text-decoration-thickness: .05em; text-underline-offset: .12em; }
+.side { display: contents; }
+.side .picture { align-self: start; max-height: 20rem; }
+.facts { order: 1; margin-top: .6rem; font-size: .95rem; line-height: 1.4; color: var(--soft); }
+.facts span { display: inline-block; }
+.facts span:not(:last-child)::after { content: "·"; margin-inline: .4em; }
+.main p, .notes p { text-wrap: pretty; }
+.main p + p, .notes p + p { margin-top: .6em; }
+.main .links { display: flex; flex-wrap: wrap; gap: .1rem 1.4rem; margin-top: .6rem; }
+.links a { padding-block: .3rem; }
+.notes { order: 2; margin-top: .8rem; font-size: 1rem; line-height: 1.48; }
+.notes summary { padding-block: .4rem; font-size: 1.125rem; color: var(--link); cursor: pointer; }
+.notes section { margin-top: .9rem; }
+.notes ul { padding-inline-start: 1.1rem; }
+h3 { font-size: 1rem; line-height: 1.3; font-weight: 700; }
+
+/* With room for them, or on paper, the notes are always open. A browser that
+   cannot force them open keeps the button. */
+@supports selector(::details-content) {
+  @media (width >= 40rem), print {
+    .notes::details-content { content-visibility: visible; block-size: auto; }
+    .notes summary { display: none; }
+  }
+}
+
+@media (width >= 40rem) {
+  body { padding: 2.5rem 2.25rem 5rem; }
+  h1 { font-size: 3.6rem; }
+  /* The rating sits at the end of a dotted line. */
+  .toc a { grid-template-columns: minmax(0, auto) minmax(1.5rem, 1fr) auto; gap: 0; align-items: end; padding-block: .22rem; font-size: 1rem; }
+  .toc a::after { content: ""; order: 1; margin: 0 .5rem .28em; border-bottom: 1.5px dotted var(--line); }
+  .toc b { display: block; order: 2; }
+  .toc .picture { display: none; }
+  article { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); column-gap: 2rem; }
+  h2 { margin-top: 0; font-size: 1.75rem; }
+  .side { display: block; }
+  .facts span { display: block; }
+  .facts span:not(:last-child)::after { content: none; }
+  .notes { grid-column: 2; }
+}
+
+@media (width >= 62rem) {
+  body { padding: 2.75rem 3.5rem 6rem; }
+  .toc:has(li + li, ol + .group) { columns: 2; column-gap: 3.5rem; }
+  article { grid-template-columns: minmax(12rem, 16rem) minmax(0, 33rem) minmax(15rem, 1fr); column-gap: clamp(2rem, 3.4vw, 3.6rem); padding-top: 3.6rem; }
+  .notes { grid-column: 3; margin-top: .35rem; color: var(--soft); }
+  .notes section:first-of-type { margin-top: 0; }
+  h3 { color: var(--ink); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto; }
+}
+
+@media print {
+  :root { color-scheme: light; font-size: 9.5pt; }
+  body { padding: 0; }
+  article { padding-top: 1.8rem; }
+  h2, h3 { break-after: avoid; }
+  .picture { break-inside: avoid; }
+}

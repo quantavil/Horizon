@@ -10,7 +10,7 @@ def test_openai_example_matches_supported_default():
     # https://developers.openai.com/api/docs/deprecations
     model = AI_PROVIDER_DEFAULTS[AIProvider.OPENAI]["model"]
     assert model != "gpt-4"
-    example = Path(__file__).resolve().parents[1] / "data/config.example.json"
+    example = Path(__file__).resolve().parents[1] / "tests/fixtures/config.example.json"
     ai = json.loads(example.read_text(encoding="utf-8"))["ai"]
     assert ai["provider"] == "openai"
     assert ai["model"] == model

@@ -23,12 +23,10 @@ from src.models import (
     ProfileSettingsConfig,
     SourceType,
     SourcesConfig,
-    TwitterConfig,
 )
 from src.orchestrator import HorizonOrchestrator
 from src.processing import ProfileRegistry
 from src.scrapers.collector import FetchReport, SourceFetchOutcome
-from src.scrapers.twitter import TwitterScraper
 
 
 def make_item(
@@ -231,7 +229,6 @@ def test_filter_items_skips_ai_topic_dedup_for_disabled_profile(monkeypatch) -> 
 
     factory.assert_not_called()
     assert [item.id for item in result.items] == ["first", "second"]
-    assert result.eligible_count is None
     assert not result.balanced_digest.enabled
 
 
@@ -290,7 +287,7 @@ def test_selection_deduplicates_only_within_resolved_profiles() -> None:
     assert [item.id for item in result.items] == ["finance", "tech", "blog", "other-blog"]
     assert result.threshold_count == 6
     assert result.topic_dedup_removed == 2
-    assert result.topic_dedup_count == result.eligible_count == 4
+    assert result.topic_dedup_count == 4
     assert orchestrator.ai_client.complete.await_count == 2
 
 
@@ -347,9 +344,7 @@ def test_publisher_completes_profile_order_without_changing_config() -> None:
     assert orchestrator.publisher.summarizer.profile_order == [
         "tech-news",
         "tech-blog",
-        "ai-creator",
         "finance-news",
-        "flightsim-news",
     ]
 
 
@@ -484,69 +479,3 @@ def test_run_applies_balanced_digest_before_enrichment(tmp_path, monkeypatch) ->
     asyncio.run(orchestrator.run())
 
     assert enriched_ids == ["ai"]
-
-
-def test_run_balances_after_twitter_reanalysis(tmp_path, monkeypatch) -> None:
-    orchestrator = make_orchestrator(DigestConfig(max_items=1))
-    orchestrator.config.sources.twitter = TwitterConfig(fetch_reply_text=True)
-    items = [make_item("first", 9.0, "ai"), make_item("second", 8.0, "ai")]
-    for item in items:
-        item.source_type = SourceType.TWITTER
-    enriched_ids: list[str] = []
-
-    report = FetchReport([SourceFetchOutcome("Twitter", "success", items)])
-
-    async def analyze_content(input_items):  # type: ignore[no-untyped-def]
-        return input_items
-
-    async def reanalyze(input_items):
-        input_items[0].processing.analysis.score = 7.0
-        input_items[1].processing.analysis.score = 10.0
-
-    async def enrich_important_items(input_items):  # type: ignore[no-untyped-def]
-        enriched_ids.extend(item.id for item in input_items)
-        return EnrichmentBatchResult(succeeded_ids=list(enriched_ids))
-
-    monkeypatch.setattr(orchestrator.collector, "fetch", AsyncMock(return_value=report))
-    monkeypatch.setattr(orchestrator, "analyze_items", analyze_content)
-    orchestrator.analyzer = AsyncMock()
-    orchestrator.analyzer.client.complete.return_value = '{"duplicates": []}'
-    orchestrator.analyzer.analyze_batch.side_effect = reanalyze
-    monkeypatch.setattr(TwitterScraper, "fetch_replies_for_item", AsyncMock(return_value=[Comment(text="reply")]))
-    monkeypatch.setattr(orchestrator, "enrich_items", enrich_important_items)
-    monkeypatch.chdir(tmp_path)
-
-    asyncio.run(orchestrator.run())
-
-    orchestrator.analyzer.analyze_batch.assert_awaited_once()
-    assert enriched_ids == ["second"]
-
-
-@pytest.mark.parametrize("response", [RuntimeError("timeout"), "not json"])
-def test_failed_twitter_reanalysis_keeps_the_first_analysis(monkeypatch, response) -> None:
-    orchestrator = make_orchestrator(DigestConfig())
-    orchestrator.config.sources.twitter = TwitterConfig(fetch_reply_text=True)
-
-    class FailingClient:
-        async def complete(self, **kwargs):  # type: ignore[no-untyped-def]
-            if isinstance(response, Exception):
-                raise response
-            return response
-
-    async def fetch_replies(self, item):  # type: ignore[no-untyped-def]
-        return [Comment(text="a reply", author="someone", source_type=SourceType.TWITTER)]
-
-    orchestrator.ai_client = FailingClient()
-    monkeypatch.setattr(TwitterScraper, "fetch_replies_for_item", fetch_replies)
-    # Skip the retry back-off.
-    monkeypatch.setattr("asyncio.sleep", AsyncMock())
-    item = make_item("tweet", 9.0, "ai")
-    item.source_type = SourceType.TWITTER
-
-    result = asyncio.run(
-        orchestrator.select_digest_items([item], topic_dedup=False, log=False)
-    )
-
-    assert result.items == [item]
-    assert item.processing.analysis.score == 9.0
-    assert len(item.comments) == 1

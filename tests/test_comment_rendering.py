@@ -42,30 +42,6 @@ def test_render_comments_preserves_reddit_style_and_score() -> None:
     )
 
 
-def test_render_comments_preserves_twitter_style_counts_and_line_spacing() -> None:
-    comments = [
-        Comment(
-            text="First reply",
-            author="@alice",
-            score=20,
-            replies=1,
-            source_type=SourceType.TWITTER,
-        ),
-        Comment(
-            text="Second reply",
-            author="bob",
-            score=None,
-            replies=None,
-            source_type=SourceType.TWITTER,
-        ),
-    ]
-
-    assert render_comments(comments, SourceType.TWITTER) == (
-        "[@alice | ❤️ 20 | 💬 1] First reply\n"
-        "[@bob | ❤️ 0 | 💬 0] Second reply"
-    )
-
-
 def test_render_comments_empty_list_returns_empty_text() -> None:
     assert render_comments([]) == ""
 

@@ -51,21 +51,7 @@ class RunSummary:
         if not digests:
             self.add("Publication", "No output languages configured", warning=True)
             return
-        detail = "Saved locally: " + ", ".join(d.language.upper() for d in digests)
-        missing = [d.language.upper() for d in digests if not d.pages_saved]
-        if missing:
-            detail += f"; Pages copy failed: {', '.join(missing)}"
-        self.add("Publication", detail, warning=bool(missing))
-
-        for digest in digests:
-            if not digest.deliveries:
-                continue
-            results = []
-            for channel, count in digest.deliveries.items():
-                status = f"{count.sent}/{count.expected}" if count.expected else "skipped"
-                results.append(f"{channel} {status}")
-            incomplete = any(c.sent < c.expected for c in digest.deliveries.values())
-            self.add(f"Delivery {digest.language.upper()}", ", ".join(results), warning=incomplete)
+        self.add("Publication", "Saved locally: " + ", ".join(d.language.upper() for d in digests))
 
     def finish(self, error: Exception | None = None) -> None:
         elapsed = monotonic() - self.started

@@ -4,7 +4,7 @@
 def collection_hours(configured: int, override: int | None = None) -> int:
     """Return the hours a collection run will use.
 
-    A configuration value arrives as ``configured``. A CLI flag or an MCP
+    A configuration value arrives as ``configured``. A CLI flag or a
     argument arrives as ``override`` and replaces it. Call this once where
     those inputs meet, and pass the returned int inward. Nothing past this
     function checks the window again.

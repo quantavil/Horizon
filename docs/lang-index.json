@@ -1,5 +1,0 @@
----
-layout: null
-permalink: /lang-index.json
----
-{% include language-index.json %}

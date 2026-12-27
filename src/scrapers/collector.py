@@ -14,16 +14,12 @@ from ..extractors import ExtractorRegistry
 from ..models import SOURCE_REGISTRY, Config, ContentItem, SourceType
 from .base import BaseScraper
 from .bluesky import BlueskyScraper
-from .gdelt import GDELTScraper
 from .github import GitHubScraper
 from .google_news import GoogleNewsScraper
 from .hackernews import HackerNewsScraper
-from .openbb import OpenBBScraper
 from .reddit import RedditScraper
 from .rss import RSSScraper
 from .telegram import TelegramScraper
-from .twitter import TwitterScraper
-from .twitter_playwright import TwitterPlaywrightScraper
 
 
 @dataclass
@@ -122,9 +118,7 @@ def sub_source_label(item: ContentItem) -> str:
             return f"search:{meta['query']}"
         if meta.get("handle"):
             return f"@{meta['handle']}"
-    if meta.get("period") and meta.get("repo"):
-        return f"ossinsight:{meta.get('primary_language', 'all')}"
-    for key in ("repo", "watchlist", "source_name"):
+    for key in ("repo", "source_name"):
         if meta.get(key):
             return meta[key]
     if meta.get("gn_query"):
@@ -152,30 +146,14 @@ class SourceCollector:
                     yield "Reddit", RedditScraper(source, client)
                 case SourceType.TELEGRAM:
                     yield "Telegram", TelegramScraper(source, client)
-                case SourceType.TWITTER:
-                    if source.mode == "playwright":
-                        yield "Twitter", TwitterPlaywrightScraper(source)
-                    else:
-                        yield "Twitter", TwitterScraper(source, client)
                 case SourceType.BLUESKY:
                     yield "Bluesky", BlueskyScraper(source, client)
-                case SourceType.OPENBB:
-                    yield "OpenBB", OpenBBScraper(source, client)
-                case SourceType.GDELT:
-                    yield "GDELT", GDELTScraper(source, client)
                 case SourceType.GOOGLE_NEWS:
                     yield "Google News", GoogleNewsScraper(source, client)
                 case _:
                     raise NotImplementedError(f"No scraper for registered source: {name}")
 
     async def fetch(self, since: datetime) -> FetchReport:
-        if self.config.sources.ossinsight.enabled:
-            self.console.print(
-                f"[yellow]{self.icons['warning']} OSS Insight API was shut down on "
-                "2026-12-04; skipping this source. Remove `sources.ossinsight` "
-                "from your config to silence this warning.[/yellow]"
-            )
-
         async with httpx.AsyncClient(timeout=30.0) as client:
             scrapers = list(self._scrapers(client))
             outcomes = await asyncio.gather(
